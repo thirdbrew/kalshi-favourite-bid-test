@@ -53,10 +53,14 @@ class KalshiClient:
                 response = None
             if response is not None:
                 if response.status_code == 200:
-                    return response.json()
-                if response.status_code == 404:
+                    try:
+                        return response.json()
+                    except ValueError:
+                        # Non-JSON 200 response, treat as transient failure
+                        pass
+                elif response.status_code == 404:
                     raise NotFound(f"404 {path}")
-                if response.status_code != 429 and response.status_code < 500:
+                elif response.status_code != 429 and response.status_code < 500:
                     raise KalshiError(f"HTTP {response.status_code} {path}: {response.text[:200]}")
             self.retries += 1
             self._sleep(delay)

@@ -5,12 +5,15 @@ from ledger.kalshi import KalshiClient, KalshiError, NotFound
 
 
 class FakeResponse:
-    def __init__(self, status_code, body=None, text=""):
+    def __init__(self, status_code, body=None, text="", json_error=False):
         self.status_code = status_code
         self._body = body or {}
         self.text = text
+        self.json_error = json_error
 
     def json(self):
+        if self.json_error:
+            raise ValueError("invalid json")
         return self._body
 
 
@@ -104,3 +107,17 @@ def test_paged_follows_cursor():
                     FakeResponse(200, {"items": [3], "cursor": ""})])
     assert c.paged("/list", {"limit": 2}, "items") == [1, 2, 3]
     assert s.calls[1][1] == {"limit": 2, "cursor": "c1"}
+
+
+def test_non_json_200_is_retried():
+    c, _, t = make([FakeResponse(200, json_error=True), FakeResponse(200, {"ok": True})])
+    assert c.get("/p") == {"ok": True}
+    assert 1.0 in t.slept
+    assert c.retries == 1
+
+
+def test_non_json_200_every_time_raises_kalshi_error():
+    c, s, _ = make([FakeResponse(200, json_error=True)] * 3, max_attempts=3)
+    with pytest.raises(KalshiError):
+        c.get("/p")
+    assert len(s.calls) == 3
