@@ -1,5 +1,6 @@
 """Append-only CSV storage under data/. Bid files are written once and never rewritten (R3)."""
 import csv
+import io
 import os
 from datetime import date
 from pathlib import Path
@@ -17,7 +18,22 @@ RUN_FIELDS = ["run_ts", "scan_date", "period", "scanned", "replayed", "settled",
 def _read(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    with path.open(newline="") as f:
+
+    # Clean up incomplete last row from interrupted writes before reading
+    if path.stat().st_size > 0:
+        with path.open("r", encoding="utf-8") as f:
+            content = f.read()
+        if content and content[-1] != "\n":
+            # Truncate to just after the last newline
+            last_newline = content.rfind("\n")
+            if last_newline >= 0:
+                content = content[:last_newline + 1]
+            else:
+                content = ""
+            with path.open("w", encoding="utf-8") as f:
+                f.write(content)
+
+    with path.open(newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -25,12 +41,34 @@ def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
     if not rows:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    with path.open("a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        if new:
-            w.writeheader()
-        w.writerows(rows)
+
+    # Clean up incomplete last row from interrupted writes
+    if path.exists() and path.stat().st_size > 0:
+        with path.open("r", encoding="utf-8") as f:
+            content = f.read()
+        if content and content[-1] != "\n":
+            # Truncate to just after the last newline
+            last_newline = content.rfind("\n")
+            if last_newline >= 0:
+                content = content[:last_newline + 1]
+            else:
+                content = ""
+            with path.open("w", encoding="utf-8") as f:
+                f.write(content)
+
+    # File is "new" if it doesn't exist or is empty
+    new = not path.exists() or path.stat().st_size == 0
+
+    # Build payload in memory
+    output = io.StringIO()
+    w = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
+    if new:
+        w.writeheader()
+    w.writerows(rows)
+
+    # Write payload with single write
+    with path.open("a", encoding="utf-8", newline="") as f:
+        f.write(output.getvalue())
 
 
 class Store:
@@ -53,8 +91,8 @@ class Store:
             raise FileExistsError(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        with tmp.open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=BID_FIELDS)
+        with tmp.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=BID_FIELDS, lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
         os.replace(tmp, path)
@@ -70,20 +108,39 @@ class Store:
 
     # fills
     def read_fills(self, d: date) -> dict[str, dict]:
-        return {r["bid_id"]: r for r in _read(self._fills_path(d))}
+        out = {}
+        for r in _read(self._fills_path(d)):
+            if r["bid_id"] not in out:
+                out[r["bid_id"]] = r
+        return out
 
     def append_fills(self, d: date, rows: list[dict]) -> None:
         have = self.read_fills(d)
-        _append(self._fills_path(d), FILL_FIELDS, [r for r in rows if r["bid_id"] not in have])
+        seen = set(have.keys())
+        to_write = []
+        for r in rows:
+            if r["bid_id"] not in seen:
+                to_write.append(r)
+                seen.add(r["bid_id"])
+        _append(self._fills_path(d), FILL_FIELDS, to_write)
 
     # settlements
     def read_settlements(self) -> dict[str, dict]:
-        return {r["market_ticker"]: r for r in _read(self.root / "settlements.csv")}
+        out = {}
+        for r in _read(self.root / "settlements.csv"):
+            if r["market_ticker"] not in out:
+                out[r["market_ticker"]] = r
+        return out
 
     def append_settlements(self, rows: list[dict]) -> None:
         have = self.read_settlements()
-        _append(self.root / "settlements.csv", SETTLE_FIELDS,
-                [r for r in rows if r["market_ticker"] not in have])
+        seen = set(have.keys())
+        to_write = []
+        for r in rows:
+            if r["market_ticker"] not in seen:
+                to_write.append(r)
+                seen.add(r["market_ticker"])
+        _append(self.root / "settlements.csv", SETTLE_FIELDS, to_write)
 
     # missed days and run log
     def missed_dates(self) -> set[date]:
