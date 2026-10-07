@@ -51,7 +51,7 @@ def is_combo(event: dict, market: dict) -> bool:
 
 def eligible(event: dict, market: dict, now_utc: datetime) -> Candidate | None:
     category = event.get("category") or ""
-    if category in config.EXCLUDED_CATEGORIES:
+    if not category or category in config.EXCLUDED_CATEGORIES:
         return None
     if is_combo(event, market):
         return None
