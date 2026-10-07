@@ -28,29 +28,32 @@ NETWORK_MODULES = {"requests", "urllib", "urllib3", "http", "httpx", "aiohttp", 
 
 
 def shipped_files(root: Path) -> list[Path]:
-    """Collect all shipped code: ledger/*.py, scripts/*.py, root *.py, .github/workflows, .github/actions."""
+    """Collect all shipped code: ledger/*.py, scripts/*.py, root *.py, .github/workflows, .github/actions.
+
+    Returns only files (not directories).
+    """
     files = []
     # ledger/ recursive
-    files.extend(sorted((root / "ledger").rglob("*.py")))
+    files.extend(sorted(p for p in (root / "ledger").rglob("*.py") if p.is_file()))
     # scripts/ recursive
     if (root / "scripts").exists():
-        files.extend(sorted((root / "scripts").rglob("*.py")))
+        files.extend(sorted(p for p in (root / "scripts").rglob("*.py") if p.is_file()))
     # root-level *.py
-    files.extend(sorted(root.glob("*.py")))
+    files.extend(sorted(p for p in root.glob("*.py") if p.is_file()))
     # .github/workflows/ (*.yml and *.yaml)
     if (root / ".github" / "workflows").exists():
-        files.extend(sorted((root / ".github" / "workflows").glob("*.yml")))
-        files.extend(sorted((root / ".github" / "workflows").glob("*.yaml")))
-    # .github/actions/ recursive
+        files.extend(sorted(p for p in (root / ".github" / "workflows").glob("*.yml") if p.is_file()))
+        files.extend(sorted(p for p in (root / ".github" / "workflows").glob("*.yaml") if p.is_file()))
+    # .github/actions/ recursive (all files, not just specific extensions)
     if (root / ".github" / "actions").exists():
-        files.extend(sorted((root / ".github" / "actions").rglob("*")))
+        files.extend(sorted(p for p in (root / ".github" / "actions").rglob("*") if p.is_file()))
     return sorted(set(files))  # Deduplicate and sort
 
 
 def find_violations(paths: list[Path], root: Path) -> list[str]:
     hits = []
     for path in paths:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="replace")
         for pattern, why in FORBIDDEN:
             for m in re.finditer(pattern, text):
                 hits.append(f"{path.relative_to(root)}: {why}: {m.group(0)!r}")
@@ -128,28 +131,13 @@ def test_ledger_kalshi_only_calls_session_get():
 
 
 def test_rail_catches_pattern_violations(tmp_path):
-    """Plant one violation per FORBIDDEN pattern and verify detection."""
+    """Plant one violation per FORBIDDEN pattern and verify detection across all scanned locations."""
     (tmp_path / "ledger").mkdir()
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "actions" / "foo").mkdir(parents=True)
     (tmp_path / "scripts").mkdir()
 
-    # Plant violations across multiple files
-    violations_planted = {
-        "non-GET HTTP method": 'session.post(url)',
-        "generic request call on any receiver": 'x.request("GET", url)',
-        "non-GET method literal": '"POST"',
-        "requests.request generic call": 'requests.request("GET", url)',
-        "auth header": 'headers = {"Authorization": "x"}',
-        "Kalshi API-key header": 'KALSHI_ACCESS_KEY = "x"',
-        "API key": 'api_key = "secret"',
-        "private key": 'private_key_value',
-        "bearer token": 'Bearer token here',
-        "secret reference": 'secrets.SECRET',
-        "portfolio endpoint": 'GET("/portfolio/orders")',
-        "order endpoint": 'url = "/orders/123"',
-    }
-
-    # Spread violations across files
+    # Plant violations across multiple file locations
     ledger_file = tmp_path / "ledger" / "bad.py"
     ledger_file.write_text('\n'.join([
         'session.post(url)',
@@ -168,18 +156,36 @@ def test_rail_catches_pattern_violations(tmp_path):
         'secrets.SECRET',
     ]))
 
-    workflow_file = tmp_path / ".github" / "workflows" / "bad.yml"
-    workflow_file.write_text('\n'.join([
-        'GET("/portfolio/orders")',
-        'url = "/orders/123"',
-    ]))
+    # .github/workflows/*.yml (existing case)
+    workflow_yml = tmp_path / ".github" / "workflows" / "bad.yml"
+    workflow_yml.write_text('GET("/portfolio/orders")\nurl = "/orders/123"')
+
+    # .github/workflows/*.yaml (new case - YAML variant)
+    workflow_yaml = tmp_path / ".github" / "workflows" / "x.yaml"
+    workflow_yaml.write_text('api_key = secret')
+
+    # .github/actions/foo/action.yml (new case - nested in subdirectory)
+    action_file = tmp_path / ".github" / "actions" / "foo" / "action.yml"
+    action_file.write_text('private_key: secret\nBearer token')
+
+    # repo-root *.py (new case - top-level Python file)
+    root_file = tmp_path / "bad.py"
+    root_file.write_text('requests.request("POST", url)')
 
     hits = find_violations(shipped_files(tmp_path), tmp_path)
     hit_whys = {line.split(": ")[1] for line in hits}
+    hit_paths = {line.split(": ")[0] for line in hits}
 
     # Verify all FORBIDDEN reasons are found
     expected_whys = {why for _, why in FORBIDDEN}
     assert hit_whys == expected_whys, f"Missing: {expected_whys - hit_whys}, Extra: {hit_whys - expected_whys}"
+
+    # Verify that violations are caught in all required locations
+    assert any("workflows" in p and "x.yaml" in p for p in hit_paths), \
+        ".github/workflows/x.yaml not found in violations"
+    assert any("actions" in p and "action.yml" in p for p in hit_paths), \
+        ".github/actions/foo/action.yml not found in violations"
+    assert "bad.py" in hit_paths, "root-level bad.py not found in violations"
 
 
 def test_rail_catches_network_import_violations(tmp_path):
