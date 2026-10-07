@@ -67,3 +67,13 @@ def test_inactive_market_excluded():
 def test_close_window_boundaries(delta, ok):
     m = market("KXINX-26OCT20-B1", 0.70, 0.72, iso(NOW + delta))
     assert (eligible(ok_event(markets=[m]), m, NOW) is not None) == ok
+
+
+@pytest.mark.parametrize("category_value", [None, ""])
+def test_missing_or_empty_category_excluded(category_value):
+    e = ok_event()
+    if category_value is None:
+        del e["category"]
+    else:
+        e["category"] = category_value
+    assert eligible(e, e["markets"][0], NOW) is None
