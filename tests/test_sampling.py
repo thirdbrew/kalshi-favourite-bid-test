@@ -1,7 +1,7 @@
 import random
 from datetime import date, datetime, timezone
 
-from ledger.sampling import sample_markets
+from ledger.sampling import event_seed, sample_markets
 from ledger.universe import Candidate
 
 CLOSE = datetime(2026, 10, 25, tzinfo=timezone.utc)
@@ -40,3 +40,15 @@ def test_different_dates_draw_different_samples():
 def test_no_duplicates():
     out = sample_markets(cands("EV1", 10), date(2026, 10, 26))
     assert len(set(tickers(out))) == len(out)
+
+
+def test_registered_seed_known_answer():
+    """Verify the seed derivation is stable and reproducible."""
+    assert event_seed(date(2026, 10, 26), "EV1") == 3159407610099886488
+
+
+def test_registered_sample_known_answer():
+    """Verify the complete sampling pipeline produces stable, reproducible output."""
+    pool = cands("EV1", 10) + cands("EV2", 7)
+    result_tickers = tickers(sample_markets(pool, date(2026, 10, 26)))
+    assert result_tickers == ["EV1-M05", "EV1-M06", "EV2-M02", "EV2-M03"]

@@ -1,4 +1,17 @@
-"""R2: up to MARKETS_PER_EVENT markets per event, chosen by an RNG seeded from the date and event."""
+"""R2: up to MARKETS_PER_EVENT markets per event, chosen by an RNG seeded from the date and event.
+
+Reproduction recipe (to verify or reimplement):
+1. Seed derivation: seed = first 8 bytes of sha256(f"{scan_date.isoformat()}|{event_ticker}"),
+   encoded as UTF-8, read as a big-endian unsigned integer.
+2. Date: scan_date is the Eastern-time calendar date of the scan (a `date` object, not `datetime`).
+3. Per-event RNG: create one `random.Random(seed)` instance per event using the seed derived above.
+4. Market pool: for each event, collect eligible markets, sort ascending by market_ticker.
+5. Sample: from the sorted pool, draw `min(k, len(pool))` markets via `rng.sample()`.
+   For the default k=2, this yields up to 2 markets per event; events with fewer than k markets
+   are returned in full.
+6. Output order: events are processed in ascending event-ticker order; within each event,
+   output is in draw order (the order returned by `rng.sample()`).
+"""
 import hashlib
 import random
 from collections import defaultdict
