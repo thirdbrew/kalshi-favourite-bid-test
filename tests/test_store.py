@@ -117,3 +117,60 @@ def test_read_keeps_the_first_row(tmp_path):
     # Read should return the first one
     settlements = s.read_settlements()
     assert settlements["M1"]["status"] == "settled"
+
+
+def test_reads_never_modify_files(tmp_path):
+    s = Store(tmp_path)
+
+    # Test 1: fills file with complete row + fragment (no trailing newline)
+    fills_path = tmp_path / "fills" / f"{D.isoformat()}.csv"
+    fills_path.parent.mkdir(parents=True, exist_ok=True)
+    original_bytes = b"bid_id,qty_cons,qty_front,first_fill_ts_cons,first_fill_ts_front,maker_coef_cons,maker_coef_front,n_window_trades,tape_source,replay_ts\na,1,,,,,,,,\nb,2,"
+    with fills_path.open("wb") as f:
+        f.write(original_bytes)
+
+    # Read fills - should return only complete row, not modify file
+    fills = s.read_fills(D)
+    assert len(fills) == 1 and "a" in fills
+
+    # Verify file bytes are unchanged
+    with fills_path.open("rb") as f:
+        assert f.read() == original_bytes
+
+    # Test 2: bids file with complete row + fragment (no trailing newline)
+    bids_path = tmp_path / "bids" / f"{D.isoformat()}.csv"
+    bids_path.parent.mkdir(parents=True, exist_ok=True)
+    bids_bytes = b"bid_id,period,scan_ts,event_ticker,series_ticker,category,market_ticker,close_ts,expires_ts,side,price,fav_best_ask,size\n2026-10-26:M1,,,,,,,,,,,,\nFRAGMENT"
+    with bids_path.open("wb") as f:
+        f.write(bids_bytes)
+
+    # Read bids - should return complete row, not modify file
+    bids = s.read_bids(D)
+    assert len(bids) == 1
+
+    # Verify file bytes are unchanged
+    with bids_path.open("rb") as f:
+        assert f.read() == bids_bytes
+
+
+def test_append_repairs_fragment_without_prior_read(tmp_path):
+    s = Store(tmp_path)
+
+    # Write missed.csv with header + one row + fragment with no newline
+    missed_path = tmp_path / "missed.csv"
+    missed_path.write_bytes(
+        b"scan_date,reason\n2026-10-26,late\nINCOMPL"
+    )
+
+    # Append a new missed date - should repair fragment and add new row
+    s.append_missed(date(2026, 10, 27), "late")
+
+    # Verify missed_dates() returns both complete dates (no ValueError)
+    missed = s.missed_dates()
+    assert missed == {date(2026, 10, 26), date(2026, 10, 27)}
+
+    # Verify file ends with "\n" and contains no fragment
+    with missed_path.open("rb") as f:
+        content = f.read()
+    assert content.endswith(b"\n")
+    assert b"FRAGMENT" not in content  # Incomplete line should be gone
