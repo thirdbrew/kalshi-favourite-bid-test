@@ -19,22 +19,20 @@ def _read(path: Path) -> list[dict]:
     if not path.exists():
         return []
 
-    # Clean up incomplete last row from interrupted writes before reading
-    if path.stat().st_size > 0:
-        with path.open("r", encoding="utf-8") as f:
-            content = f.read()
-        if content and content[-1] != "\n":
-            # Truncate to just after the last newline
-            last_newline = content.rfind("\n")
-            if last_newline >= 0:
-                content = content[:last_newline + 1]
-            else:
-                content = ""
-            with path.open("w", encoding="utf-8") as f:
-                f.write(content)
+    # Read file as text; if it doesn't end with "\n", ignore the incomplete last row IN MEMORY ONLY
+    with path.open("r", newline="", encoding="utf-8") as f:
+        content = f.read()
 
-    with path.open(newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    # If content is non-empty but doesn't end with "\n", ignore everything after last "\n"
+    if content and content[-1] != "\n":
+        last_newline = content.rfind("\n")
+        if last_newline >= 0:
+            content = content[:last_newline + 1]
+        else:
+            content = ""
+
+    # Parse kept text with csv.DictReader over StringIO
+    return list(csv.DictReader(io.StringIO(content)))
 
 
 def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
@@ -42,19 +40,13 @@ def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Clean up incomplete last row from interrupted writes
-    if path.exists() and path.stat().st_size > 0:
-        with path.open("r", encoding="utf-8") as f:
-            content = f.read()
-        if content and content[-1] != "\n":
-            # Truncate to just after the last newline
-            last_newline = content.rfind("\n")
-            if last_newline >= 0:
-                content = content[:last_newline + 1]
-            else:
-                content = ""
-            with path.open("w", encoding="utf-8") as f:
-                f.write(content)
+    # Repair incomplete last row by truncating in place
+    if path.exists():
+        with path.open("rb") as f:
+            data = f.read()
+        if data and not data.endswith(b"\n"):
+            last_newline = data.rfind(b"\n")
+            os.truncate(path, last_newline + 1 if last_newline >= 0 else 0)
 
     # File is "new" if it doesn't exist or is empty
     new = not path.exists() or path.stat().st_size == 0
