@@ -26,8 +26,12 @@ def parse_dollars(value) -> float | None:
 
 def favourite(yes_bid: float | None, yes_ask: float | None) -> tuple[str, float, float] | None:
     """(side, best bid, best ask) of the favourite, or None if the market fails R1's book tests.
-    NO best bid = 1 - YES best ask; NO best ask = 1 - YES best bid."""
+    NO best bid = 1 - YES best ask; NO best ask = 1 - YES best bid.
+    A crossed or locked book (YES bid >= YES ask) is excluded (C3): a bid at or above the ask is
+    not a resting maker order."""
     if yes_bid is None or yes_ask is None:
+        return None
+    if yes_bid >= yes_ask:
         return None
     if yes_bid < config.MIN_TWO_SIDED_BID or yes_ask > config.MAX_TWO_SIDED_ASK:
         return None

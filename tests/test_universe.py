@@ -20,6 +20,10 @@ CLOSE_OK = iso(NOW + timedelta(days=3))
     (0.00, 0.05, None),   # no YES bid: one-sided
     (0.95, 1.00, None),   # no YES ask: one-sided
     (None, 0.50, None),
+    (0.60, 0.55, None),   # crossed: a bid above the ask is not a resting maker order
+    (0.50, 0.50, None),   # locked: bid equal to the ask
+    (0.50, 0.52, ("yes", 0.50, 0.52)),   # favourite bid exactly at FAV_MIN_BID
+    (0.01, 0.02, ("no", 0.98, 0.99)),    # YES bid at MIN_TWO_SIDED_BID; NO favourite at 0.98
 ])
 def test_favourite(yes_bid, yes_ask, expected):
     assert favourite(yes_bid, yes_ask) == expected
