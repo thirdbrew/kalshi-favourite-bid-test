@@ -43,27 +43,47 @@ def fill_row(bid: dict, r: FillResult, fees, source: str, now_utc: datetime) -> 
     }
 
 
-def run(client, store, fees, now_utc: datetime, errors: list, max_bids: int = 6000) -> int:
+def run(client, store, fees, now_utc: datetime, errors: list, max_bids: int = 6000,
+        max_consecutive_failures: int = 5, flush_every: int = 100) -> int:
     cutoff = parse_ts(client.get("/historical/cutoff")["trades_created_ts"])
     done = 0
+    consecutive_failures = 0
+
     for d in store.bid_dates():
         have = store.read_fills(d)
         due = [b for b in store.read_bids(d)
                if b["bid_id"] not in have and parse_ts(b["expires_ts"]) <= now_utc]
         rows = []
+
         for bid in due:
             if done + len(rows) >= max_bids:
                 break
+
             start, end = parse_ts(bid["scan_ts"]), parse_ts(bid["expires_ts"])
             try:
                 trades, source = fetch_trades(client, bid["market_ticker"], start, end, cutoff)
-            except KalshiError as e:
-                errors.append(f"replay {bid['bid_id']}: {e}")
+                result = replay_bid(bid["side"], float(bid["price"]), float(bid["size"]), start, end, trades)
+                rows.append(fill_row(bid, result, fees, source, now_utc))
+                consecutive_failures = 0
+            except (KalshiError, KeyError, ValueError, TypeError) as e:
+                errors.append(f"replay {bid['bid_id']}: {e!r}")
+                consecutive_failures += 1
+                if consecutive_failures >= max_consecutive_failures:
+                    errors.append(f"replay: aborted after {consecutive_failures} consecutive failures; remaining bids retried next run")
+                    store.append_fills(d, rows)
+                    return done + len(rows)
                 continue
-            result = replay_bid(bid["side"], float(bid["price"]), float(bid["size"]), start, end, trades)
-            rows.append(fill_row(bid, result, fees, source, now_utc))
+
+            # Flush in chunks every flush_every rows
+            if len(rows) >= flush_every:
+                store.append_fills(d, rows)
+                done += len(rows)
+                rows = []
+
+        # Flush remaining rows at end of date
         store.append_fills(d, rows)
         done += len(rows)
         if done >= max_bids:
             break
+
     return done

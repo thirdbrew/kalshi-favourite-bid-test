@@ -120,3 +120,126 @@ def test_real_trade_record_matches_independent_implementation(size):
     assert got.qty_cons <= got.qty_front
     if size == 1e9:
         assert got.qty_front > 0, "fixture should contain at least one fill"
+
+
+def test_malformed_trade_is_isolated(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid("A"), bid("B")])
+    # Trade for A is missing count_fp, will raise KeyError when parsed
+    bad_trade = trade(iso(SCAN + timedelta(minutes=30)), 0.69, 4, "no")
+    del bad_trade["count_fp"]
+    client = client_for({"A": [bad_trade], "B": [trade(iso(SCAN + timedelta(minutes=30)), 0.70, 5, "no")]})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors) == 1
+    assert len(errors) == 1 and "2026-10-26:A" in errors[0]
+    fills = store.read_fills(D)
+    assert "2026-10-26:A" not in fills
+    assert "2026-10-26:B" in fills
+
+
+def test_aborts_after_consecutive_failures(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid(chr(65 + i)) for i in range(7)])  # A, B, C, D, E, F, G
+
+    def always_fails(params):
+        return KalshiError("down")
+
+    client = FakeClient({"/historical/cutoff": {"trades_created_ts": "2026-08-05T00:00:00Z"},
+                         "/markets/trades": always_fails})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors, max_consecutive_failures=5) == 0
+    # Should have called /markets/trades exactly 5 times before aborting
+    market_calls = [c for c in client.calls if c[0] == "/markets/trades"]
+    assert len(market_calls) == 5
+    # Last error should be the abort message
+    assert any("aborted after 5 consecutive failures" in e for e in errors)
+
+
+def test_failed_bid_is_retried_next_run(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid("A")])
+
+    def flaky(params):
+        return KalshiError("temporary outage")
+
+    client = FakeClient({"/historical/cutoff": {"trades_created_ts": "2026-08-05T00:00:00Z"},
+                         "/markets/trades": flaky})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors) == 0
+    assert "2026-10-26:A" not in store.read_fills(D)
+
+    # Second run with healthy client
+    client2 = client_for({"A": [trade(iso(SCAN + timedelta(minutes=30)), 0.69, 4, "no")]})
+    errors2 = []
+    assert replay.run(client2, store, fees_with_maker_fee(), now, errors2) == 1
+    assert "2026-10-26:A" in store.read_fills(D)
+
+
+def test_rows_are_flushed_in_chunks(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid(chr(65 + i)) for i in range(5)])  # A, B, C, D, E
+
+    # Track append_fills calls
+    original_append = store.append_fills
+    append_calls = []
+
+    def tracking_append(d, rows):
+        append_calls.append((d, len(rows)))
+        return original_append(d, rows)
+
+    store.append_fills = tracking_append
+
+    client = client_for({chr(65 + i): [trade(iso(SCAN + timedelta(minutes=30)), 0.69, float(i + 1), "no")]
+                         for i in range(5)})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors, flush_every=2) == 5
+
+    # Should have flushed at least 3 times: after 2, after 4, and after all 5
+    assert len(append_calls) >= 3
+    # Verify all 5 rows exist
+    fills = store.read_fills(D)
+    assert len(fills) == 5
+
+
+def test_maker_coef_uses_first_fill_time(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid("A")])
+
+    # Fee schedule: starts as quadratic, switches to quadratic_with_maker_fees at SCAN + 1h
+    fees = FeeSchedule(
+        {"KXS": [
+            (datetime(2026, 1, 1, tzinfo=timezone.utc), FeeState("quadratic", 1.0)),
+            (SCAN + timedelta(hours=1), FeeState("quadratic_with_maker_fees", 1.0))
+        ]},
+        {}, {}
+    )
+
+    # Bid A: scan at SCAN, expires at SCAN + 24h, price 0.70
+    # Trade 1: at SCAN + 30min (before fee switch), exactly at price (front-of-queue)
+    # Trade 2: at SCAN + 2h (after fee switch), below price (conservative)
+    t1 = iso(SCAN + timedelta(minutes=30))
+    t2 = iso(SCAN + timedelta(hours=2))
+
+    client = client_for({"A": [
+        trade(t1, 0.70, 5, "no"),  # exactly at price, so front-of-queue
+        trade(t2, 0.69, 3, "no"),  # below price, so conservative
+    ]})
+
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees, now, []) == 1
+
+    fills = store.read_fills(D)
+    a = fills["2026-10-26:A"]
+
+    # first_fill_ts_front should be at t1 (0.70 exactly)
+    # first_fill_ts_cons should be at t2 (0.69 < 0.70)
+    assert a["first_fill_ts_front"] == t1
+    assert a["first_fill_ts_cons"] == t2
+    # maker_coef_front uses t1 (before switch): quadratic, no maker fees → "0.000000"
+    assert a["maker_coef_front"] == "0.000000"
+    # maker_coef_cons uses t2 (after switch): quadratic_with_maker_fees → "0.017500"
+    assert a["maker_coef_cons"] == "0.017500"
