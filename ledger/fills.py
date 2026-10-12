@@ -46,7 +46,12 @@ def replay_bid(side: str, price: float, size: float, start: datetime, end: datet
     """Conservative: only trades strictly through the bid count (the level was swept, so that
     volume would have reached this order first), capped at `size`.
     Front-of-queue: trades at or through the bid count, capped at `size`.
-    Block trades and trades outside [start, end) are ignored."""
+    Block trades and trades outside [start, end) are ignored.
+    `price` is rounded to 4 dp, the precision of stored prices and parsed trades, so float noise
+    such as 1 - 0.07 = 0.9299999999999999 cannot move the at-bid line."""
+    if side not in ("yes", "no"):
+        raise ValueError(f"side must be 'yes' or 'no', got {side!r}")
+    price = round(price, 4)
     hitting = "no" if side == "yes" else "yes"
     cons = front = 0.0
     first_cons = first_front = None
