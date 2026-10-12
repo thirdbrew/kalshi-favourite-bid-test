@@ -1,0 +1,40 @@
+name: readout
+# Run by hand on the readout date. Shares the daily job's lock so the two never write data at once.
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "Counted period to read out"
+        required: true
+        type: choice
+        options: [p1, p2]
+permissions:
+  contents: write
+concurrency:
+  group: daily
+  cancel-in-progress: false
+jobs:
+  readout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PERIOD: ${{ inputs.period }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m ledger.settle --all
+      - run: |
+          mkdir -p reports
+          python -m ledger.readout "$PERIOD" > "reports/readout-$PERIOD.md"
+          cat "reports/readout-$PERIOD.md"
+      - name: Commit report and settlements
+        run: |
+          git config user.name "ledger-bot"
+          git config user.email "ledger-bot@users.noreply.github.com"
+          git add data reports
+          git commit -m "readout: $PERIOD"
+          git pull --rebase
+          git push
