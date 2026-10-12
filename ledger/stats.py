@@ -24,6 +24,7 @@ def bootstrap_means(events: list[EventTotal], n_boot: int | None = None,
     Defaults are read from config at call time, so the registered values are always the ones used."""
     n_boot = config.N_BOOT if n_boot is None else n_boot
     rng = random.Random(config.BOOT_SEED if seed is None else seed)
+    events = sorted(events, key=lambda e: e.event_ticker)
     n = len(events)
     means = []
     for _ in range(n_boot):
@@ -44,11 +45,13 @@ def percentile_ci(sorted_means: list[float], alpha: float = 0.05) -> tuple[float
 def drop_top(events: list[EventTotal], k: int | None = None) -> list[EventTotal]:
     """Remove the k events with the largest absolute total P&L (k defaults to config at call time)."""
     k = config.DROP_TOP_EVENTS if k is None else k
-    return sorted(events, key=lambda e: abs(e.pnl), reverse=True)[k:]
+    return sorted(events, key=lambda e: (-abs(e.pnl), e.event_ticker))[k:]
 
 
 def bootstrap_p(sorted_means: list[float]) -> float:
     """Two-sided bootstrap p-value against a mean of 0."""
+    if any(math.isnan(m) for m in sorted_means):
+        return float("nan")
     b = len(sorted_means)
     below = sum(1 for m in sorted_means if m <= 0) / b
     above = sum(1 for m in sorted_means if m >= 0) / b

@@ -1,3 +1,4 @@
+import math
 import random
 
 import pytest
@@ -65,6 +66,11 @@ def test_bh_reject():
     (300, -1.0, 1.0, 1.0, 1.0, "FAIL"),         # narrow around zero
     (300, 0.5, 2.0, -0.1, 1.0, "FAIL"),         # front-of-queue negative
     (300, 0.5, 2.0, 1.0, -0.1, "FAIL"),         # does not survive dropping the top 5
+    (300, 0.0, 2.0, 1.0, 1.0, "FAIL"),          # lo == 0 is not > 0; half-width 1 ≤ 3
+    (300, 0.5, 2.0, 0.0, 1.0, "FAIL"),          # front == 0
+    (300, 0.5, 2.0, 1.0, 0.0, "FAIL"),          # drop == 0
+    (300, -3.0, 3.0, 1.0, 1.0, "FAIL"),         # half-width exactly 3.0 is not > 3
+    (300, -3.01, 3.0, 1.0, 1.0, "INCONCLUSIVE"), # half-width 3.005 > 3
 ])
 def test_decide(n, lo, hi, front, drop, label):
     assert decide(n, lo, hi, front, drop) == label
@@ -75,3 +81,35 @@ def test_stats_defaults_follow_config_at_call_time(monkeypatch):
     monkeypatch.setattr(config, "DROP_TOP_EVENTS", 1)
     ev = [EventTotal(str(i), float(i), 1) for i in range(4)]
     assert len(drop_top(ev)) == 3
+
+
+def test_bootstrap_is_independent_of_input_order():
+    """Verify bootstrap means are identical regardless of event input order."""
+    events = [EventTotal(f"e{i}", i * 0.5 - 10.0, 5 + i % 3) for i in range(200)]
+    result1 = bootstrap_means(events, n_boot=300, seed=42)
+    result2 = bootstrap_means(list(reversed(events)), n_boot=300, seed=42)
+    result3 = bootstrap_means(list(reversed(events)), n_boot=300, seed=42)
+    assert result1 == result2 == result3
+
+
+def test_drop_top_breaks_ties_by_ticker():
+    """Verify ties in absolute P&L are broken by ticker alphabetically."""
+    # Create events where "a" and "b" both have abs pnl = 10 (tied for largest), drop k=1
+    ev_order1 = [EventTotal("x", 3.0, 1), EventTotal("b", 10.0, 1), EventTotal("a", 10.0, 1)]
+    ev_order2 = [EventTotal("a", 10.0, 1), EventTotal("x", 3.0, 1), EventTotal("b", 10.0, 1)]
+    # "a" should be removed regardless of input order (it comes first alphabetically)
+    result1 = drop_top(ev_order1, k=1)
+    result2 = drop_top(ev_order2, k=1)
+    assert {e.event_ticker for e in result1} == {"x", "b"}
+    assert {e.event_ticker for e in result2} == {"x", "b"}
+
+
+def test_bootstrap_p_is_nan_when_resamples_are_nan():
+    """Verify bootstrap_p returns NaN when any input value is NaN."""
+    result = bootstrap_p([float("nan")] * 10)
+    assert math.isnan(result)
+
+
+def test_bh_is_step_up():
+    """Verify Benjamini-Hochberg step-up procedure with specific thresholds."""
+    assert bh_reject([0.03, 0.06, 0.07, 0.08], q=0.10) == [True, True, True, True]
