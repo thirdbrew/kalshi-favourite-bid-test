@@ -7,6 +7,9 @@ and 0 otherwise. Direct members are charged per fill, rounded UP to $0.0001.
 Precedence at time t: the latest event override scheduled at or before t, else the latest
 series change scheduled at or before t, else the series' current state from GET /series,
 else plain quadratic x1. Margin fee types ('margin_*') apply to margin products and are ignored.
+A row whose fee type or multiplier is missing, None or non-numeric is skipped, not raised on, and
+counted in FeeSchedule.skipped_rows. (A /series row with a fee type but no multiplier keeps its
+documented default multiplier of 1.)
 """
 import math
 from dataclasses import dataclass
@@ -22,6 +25,21 @@ class FeeState:
 
 
 DEFAULT_STATE = FeeState("quadratic", 1.0)
+
+
+def _is_margin(fee_type) -> bool:
+    return isinstance(fee_type, str) and fee_type.startswith("margin")
+
+
+def _fee_state(fee_type, multiplier) -> FeeState | None:
+    """The FeeState for a well-formed row, or None if the type or multiplier is unusable."""
+    if not isinstance(fee_type, str) or not fee_type:
+        return None
+    try:
+        m = float(multiplier)
+    except (TypeError, ValueError):
+        return None
+    return FeeState(fee_type, m) if math.isfinite(m) else None
 
 
 def coefs(state: FeeState) -> tuple[float, float]:
@@ -49,29 +67,41 @@ class FeeSchedule:
         self._series = {k: sorted(v, key=lambda x: x[0]) for k, v in series_changes.items()}
         self._event = {k: sorted(v, key=lambda x: x[0]) for k, v in event_changes.items()}
         self._current = dict(series_current)
+        self.skipped_rows = 0  # malformed API rows skipped by from_api
 
     @classmethod
     def from_api(cls, client):
+        skipped = 0
         series_changes = {}
         body = client.get("/series/fee_changes", {"show_historical": "true"})
         for a in body.get("series_fee_change_arr") or []:
-            if a["fee_type"].startswith("margin"):
+            if _is_margin(a.get("fee_type")):
                 continue
-            series_changes.setdefault(a["series_ticker"], []).append(
-                (parse_ts(a["scheduled_ts"]), FeeState(a["fee_type"], float(a["fee_multiplier"]))))
+            st = _fee_state(a.get("fee_type"), a.get("fee_multiplier"))
+            if st is None:
+                skipped += 1
+                continue
+            series_changes.setdefault(a["series_ticker"], []).append((parse_ts(a["scheduled_ts"]), st))
         event_changes = {}
         for a in client.paged("/events/fee_changes", {"limit": 1000}, "event_fee_changes"):
-            fee_type, mult = a.get("fee_type_override"), a.get("fee_multiplier_override")
-            if fee_type is None or mult is None or fee_type.startswith("margin"):
+            if _is_margin(a.get("fee_type_override")):
                 continue
-            event_changes.setdefault(a["event_ticker"], []).append(
-                (parse_ts(a["scheduled_ts"]), FeeState(fee_type, float(mult))))
+            st = _fee_state(a.get("fee_type_override"), a.get("fee_multiplier_override"))
+            if st is None:
+                skipped += 1
+                continue
+            event_changes.setdefault(a["event_ticker"], []).append((parse_ts(a["scheduled_ts"]), st))
         current = {}
         for s in client.paged("/series", {}, "series"):
-            if s.get("fee_type"):
-                mult = s.get("fee_multiplier")
-                current[s["ticker"]] = FeeState(s["fee_type"], float(1 if mult is None else mult))
-        return cls(series_changes, event_changes, current)
+            mult = s.get("fee_multiplier")
+            st = _fee_state(s.get("fee_type"), 1 if mult is None else mult)
+            if st is None:
+                skipped += 1
+                continue
+            current[s["ticker"]] = st
+        schedule = cls(series_changes, event_changes, current)
+        schedule.skipped_rows = skipped
+        return schedule
 
     def state(self, series_ticker: str, event_ticker: str, t: datetime) -> FeeState:
         for ts, st in reversed(self._event.get(event_ticker, [])):

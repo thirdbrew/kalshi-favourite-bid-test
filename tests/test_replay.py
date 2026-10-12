@@ -8,7 +8,7 @@ from ledger import replay
 from ledger.clock import iso, parse_ts
 from ledger.fees import FeeSchedule, FeeState
 from ledger.fills import parse_trade, replay_bid
-from ledger.kalshi import KalshiError
+from ledger.kalshi import KalshiError, NotFound
 from ledger.store import BID_FIELDS, Store
 from tests.fakes import FakeClient, trade
 
@@ -243,3 +243,48 @@ def test_maker_coef_uses_first_fill_time(tmp_path):
     assert a["maker_coef_front"] == "0.000000"
     # maker_coef_cons uses t2 (after switch): quadratic_with_maker_fees → "0.017500"
     assert a["maker_coef_cons"] == "0.017500"
+
+
+def test_deterministic_failures_do_not_spend_the_failure_budget(tmp_path):
+    """Five bad bids at the head of the due list (malformed trades, a 404) must not stop the
+    healthy bids behind them: only transient failures count toward the abort."""
+    store = Store(tmp_path)
+    store.write_bids(D, [bid(chr(65 + i)) for i in range(7)])  # A..E bad, F and G healthy
+    t = iso(SCAN + timedelta(minutes=30))
+    malformed = trade(t, 0.69, 4, "no")
+    del malformed["count_fp"]  # KeyError in parse_trade
+
+    def route(params):
+        if params["ticker"] == "E":
+            return NotFound("404 /markets/trades")
+        if params["ticker"] in "ABCD":
+            return {"trades": [malformed], "cursor": ""}
+        return {"trades": [trade(t, 0.69, 4, "no")], "cursor": ""}
+
+    client = FakeClient({"/historical/cutoff": {"trades_created_ts": "2026-08-05T00:00:00Z"},
+                         "/markets/trades": route})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors, max_consecutive_failures=5) == 2
+    assert set(store.read_fills(D)) == {"2026-10-26:F", "2026-10-26:G"}
+    assert len(errors) == 5 and not any("aborted" in e for e in errors)
+
+
+def test_deterministic_failure_does_not_reset_the_failure_budget(tmp_path):
+    store = Store(tmp_path)
+    store.write_bids(D, [bid(chr(65 + i)) for i in range(7)])  # A-D down, E malformed, F down, G never reached
+    malformed = trade(iso(SCAN + timedelta(minutes=30)), 0.69, 4, "no")
+    del malformed["count_fp"]
+
+    def route(params):
+        if params["ticker"] == "E":
+            return {"trades": [malformed], "cursor": ""}
+        return KalshiError("down")
+
+    client = FakeClient({"/historical/cutoff": {"trades_created_ts": "2026-08-05T00:00:00Z"},
+                         "/markets/trades": route})
+    errors = []
+    now = SCAN + timedelta(hours=25)
+    assert replay.run(client, store, fees_with_maker_fee(), now, errors, max_consecutive_failures=5) == 0
+    assert [c[1]["ticker"] for c in client.calls if c[0] == "/markets/trades"] == list("ABCDEF")
+    assert errors[-1].startswith("replay: aborted after 5 consecutive failures")

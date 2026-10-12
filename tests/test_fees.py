@@ -81,3 +81,34 @@ def test_from_api_reads_three_endpoints_and_skips_margin_types():
     assert s.maker_coef("KXA", "KXA-2", utc(2026, 9, 20)) == pytest.approx(0.0175)  # margin row ignored
     assert s.maker_coef("KXA", "KXA-1", utc(2026, 10, 2)) == 0.0                      # event override
     assert s.maker_coef("KXB", "KXB-1", utc(2026, 10, 2)) == pytest.approx(0.0175)   # current state
+
+
+def test_from_api_skips_rows_with_missing_or_non_numeric_fee_state():
+    client = FakeClient({
+        "/series/fee_changes": {"series_fee_change_arr": [
+            {"series_ticker": "KXA", "fee_type": "quadratic_with_maker_fees", "fee_multiplier": 1,
+             "scheduled_ts": "2026-09-01T00:00:00Z"},
+            {"series_ticker": "KXA", "fee_type": "quadratic", "fee_multiplier": None,
+             "scheduled_ts": "2026-09-15T00:00:00Z"}]},
+        "/events/fee_changes": {"event_fee_changes": [
+            {"event_ticker": "KXA-1", "fee_type_override": "quadratic", "fee_multiplier_override": "abc",
+             "scheduled_ts": "2026-10-01T00:00:00Z"},
+            {"event_ticker": "KXA-2", "fee_type_override": "quadratic", "fee_multiplier_override": 1,
+             "scheduled_ts": "2026-10-01T00:00:00Z"}]},
+        "/series": {"series": [{"ticker": "KXB", "fee_type": "quadratic_with_maker_fees", "fee_multiplier": 1}]},
+    })
+    s = FeeSchedule.from_api(client)
+    assert s.skipped_rows == 2
+    assert s.maker_coef("KXA", "KXA-3", utc(2026, 9, 20)) == pytest.approx(0.0175)  # None row skipped
+    assert s.maker_coef("KXA", "KXA-1", utc(2026, 10, 2)) == pytest.approx(0.0175)  # "abc" row skipped
+    assert s.maker_coef("KXA", "KXA-2", utc(2026, 10, 2)) == 0.0                     # valid override applies
+    assert s.maker_coef("KXB", "KXB-1", utc(2026, 10, 2)) == pytest.approx(0.0175)   # current state
+
+
+def test_from_api_counts_no_skips_on_clean_data():
+    client = FakeClient({"/series/fee_changes": {"series_fee_change_arr": []},
+                         "/events/fee_changes": {"event_fee_changes": []},
+                         "/series": {"series": [{"ticker": "KXB", "fee_type": "quadratic", "fee_multiplier": None}]}})
+    s = FeeSchedule.from_api(client)
+    assert s.skipped_rows == 0
+    assert s.state("KXB", "KXB-1", utc(2026, 10, 2)) == FeeState("quadratic", 1.0)  # /series None multiplier = 1

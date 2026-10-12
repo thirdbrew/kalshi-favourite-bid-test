@@ -19,6 +19,14 @@ class NotFound(KalshiError):
     pass
 
 
+def is_transient(e: Exception) -> bool:
+    """True for a KalshiError other than NotFound (an outage, rate limit or bad page), which may
+    pass on a retry and so counts toward a run's consecutive-failure abort. NotFound and malformed
+    data (KeyError, ValueError, TypeError) fail the same way every run: callers record them and
+    skip without touching the counter, so a few bad items cannot starve the healthy ones."""
+    return isinstance(e, KalshiError) and not isinstance(e, NotFound)
+
+
 class KalshiClient:
     def __init__(self, base_url=config.BASE_URL, min_interval=0.34, max_attempts=8,
                  session=None, sleep=time.sleep, clock=time.monotonic):
@@ -73,6 +81,8 @@ class KalshiClient:
         page_params = dict(params)
         for _ in range(max_pages):
             body = self.get(path, page_params)
+            if not isinstance(body, dict):
+                raise KalshiError(f"non-object page body: {path}")
             items.extend(body.get(key) or [])
             cursor = body.get("cursor")
             if not cursor:

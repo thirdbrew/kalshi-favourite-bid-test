@@ -3,7 +3,7 @@ from datetime import datetime
 
 from ledger.clock import iso, parse_ts
 from ledger.fills import FillResult, parse_trade, replay_bid
-from ledger.kalshi import KalshiError
+from ledger.kalshi import KalshiError, is_transient
 
 
 def fetch_trades(client, ticker: str, start: datetime, end: datetime, cutoff: datetime):
@@ -67,6 +67,8 @@ def run(client, store, fees, now_utc: datetime, errors: list, max_bids: int = 60
                 consecutive_failures = 0
             except (KalshiError, KeyError, ValueError, TypeError) as e:
                 errors.append(f"replay {bid['bid_id']}: {e!r}")
+                if not is_transient(e):
+                    continue  # deterministic: skip, neither counted nor a reset
                 consecutive_failures += 1
                 if consecutive_failures >= max_consecutive_failures:
                     errors.append(f"replay: aborted after {consecutive_failures} consecutive failures; remaining bids retried next run")
