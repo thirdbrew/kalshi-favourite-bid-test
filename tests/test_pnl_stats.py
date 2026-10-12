@@ -84,12 +84,15 @@ def test_stats_defaults_follow_config_at_call_time(monkeypatch):
 
 
 def test_bootstrap_is_independent_of_input_order():
-    """Verify bootstrap means are identical regardless of event input order."""
+    """Verify bootstrap means are identical regardless of event input order: original order, reversed, and seeded shuffle."""
     events = [EventTotal(f"e{i}", i * 0.5 - 10.0, 5 + i % 3) for i in range(200)]
     result1 = bootstrap_means(events, n_boot=300, seed=42)
     result2 = bootstrap_means(list(reversed(events)), n_boot=300, seed=42)
-    result3 = bootstrap_means(list(reversed(events)), n_boot=300, seed=42)
-    assert result1 == result2 == result3
+    shuffled = events[:]
+    random.Random(7).shuffle(shuffled)
+    result3 = bootstrap_means(shuffled, n_boot=300, seed=42)
+    assert result1 == result2
+    assert result1 == result3
 
 
 def test_drop_top_breaks_ties_by_ticker():
