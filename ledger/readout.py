@@ -2,13 +2,16 @@
 
 Usage: python -m ledger.readout p1 > reports/readout-p1.md
 Run `python -m ledger.settle --all` first so every settled market is recorded.
+
+A period with a registered freeze (p1, p2) is read out only after that freeze and only at it.
+`--exploratory` lifts both guards and labels the verdict as not the registered readout.
 """
 import argparse
 import statistics
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ledger import config
@@ -19,6 +22,10 @@ from ledger.stats import (EventTotal, bh_reject, bootstrap_means, bootstrap_p, d
 from ledger.store import Store
 
 RULES = ("cons", "front")
+# Every count the readout reports, in table order; each is rendered even when it is 0.
+COUNT_KEYS = ("bids", "not_replayed") + tuple(
+    f"{name}_{rule}" for rule in RULES
+    for name in ("filled", "voided", "scheduled_after_cutoff", "settled_after_freeze", "no_settlement_row"))
 
 
 @dataclass(frozen=True)
@@ -53,7 +60,7 @@ def load(store, period: str, freeze: datetime) -> tuple[list[FillRecord], dict]:
     freeze - SETTLEMENT_ALLOWANCE (C6) and settled before the freeze."""
     settlements = store.read_settlements()
     cutoff = freeze - config.SETTLEMENT_ALLOWANCE
-    records, counts = [], defaultdict(int)
+    records, counts = [], defaultdict(int, {k: 0 for k in COUNT_KEYS})
     for d in store.bid_dates():
         bids = [b for b in store.read_bids(d) if b["period"] == period]
         if not bids:
@@ -78,8 +85,11 @@ def load(store, period: str, freeze: datetime) -> tuple[list[FillRecord], dict]:
                 if s is not None and s["status"] == "voided":
                     counts[f"voided_{rule}"] += 1
                     continue
-                if s is None or parse_ts(s["settled_ts"]) >= freeze:
-                    counts[f"unsettled_{rule}"] += 1
+                if s is None:
+                    counts[f"no_settlement_row_{rule}"] += 1
+                    continue
+                if parse_ts(s["settled_ts"]) >= freeze:
+                    counts[f"settled_after_freeze_{rule}"] += 1
                     continue
                 pnl = fill_pnl(bid["side"], float(bid["price"]), qty, float(s["yes_value"]),
                                float(f[f"maker_coef_{rule}"] or 0))
@@ -148,13 +158,17 @@ def _hhmm(minutes: float) -> str:
     return f"{int(minutes) // 60:02d}:{int(minutes) % 60:02d}"
 
 
-def render(period: str, freeze: datetime, prim: dict, counts: dict, cells: list[dict], ops: dict) -> str:
+def render(period: str, freeze: datetime, prim: dict, counts: dict, cells: list[dict], ops: dict,
+           exploratory: bool = False) -> str:
+    verdict = f"## Verdict: **{prim['label']}**"
+    if exploratory:
+        verdict += " (EXPLORATORY — not the registered readout)"
     lines = [
         f"# Readout: {period}",
         "",
         f"Freeze: {freeze.isoformat()} · rules: PREREGISTRATION.md · conservative fills are primary.",
         "",
-        f"## Verdict: **{prim['label']}**",
+        verdict,
         "",
         "| metric | value |",
         "|---|---|",
@@ -170,7 +184,8 @@ def render(period: str, freeze: datetime, prim: dict, counts: dict, cells: list[
         "| count | value |",
         "|---|---|",
     ]
-    lines += [f"| {k} | {v} |" for k, v in sorted(counts.items())]
+    keys = list(COUNT_KEYS) + sorted(k for k in counts if k not in COUNT_KEYS)
+    lines += [f"| {k} | {counts.get(k, 0)} |" for k in keys]
     if counts.get("bids"):
         lines += [f"| fill rate, {rule} | {100 * counts.get(f'filled_{rule}', 0) / counts['bids']:.1f}% |"
                   for rule in RULES]
@@ -190,18 +205,28 @@ def render(period: str, freeze: datetime, prim: dict, counts: dict, cells: list[
     return "\n".join(lines)
 
 
-def main(argv=None) -> int:
+def main(argv=None, now_utc: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(description="Readout for one period.")
     ap.add_argument("period", choices=[p[0] for p in config.PERIODS])
     ap.add_argument("--freeze", help="ISO timestamp; required for periods with no registered freeze")
+    ap.add_argument("--exploratory", action="store_true",
+                    help="allow an early read or a non-registered freeze; the verdict is labelled exploratory")
     ap.add_argument("--data", default="data")
     a = ap.parse_args(argv)
-    freeze = parse_ts(a.freeze) if a.freeze else config.FREEZES.get(a.period)
+    registered = config.FREEZES.get(a.period)
+    if registered is not None and not a.exploratory:
+        if a.freeze:
+            ap.error(f"--freeze may not override the registered freeze for {a.period}; use --exploratory")
+        now = now_utc or datetime.now(timezone.utc)
+        if now < registered:
+            ap.error(f"{a.period} freezes at {registered.isoformat()}; refusing to read out early (use --exploratory)")
+    freeze = parse_ts(a.freeze) if a.freeze else registered
     if freeze is None:
         ap.error("--freeze is required for this period")
     store = Store(Path(a.data))
     records, counts = load(store, a.period, freeze)
-    print(render(a.period, freeze, primary(records), counts, secondary(records), operations(store, a.period)))
+    print(render(a.period, freeze, primary(records), counts, secondary(records), operations(store, a.period),
+                 exploratory=a.exploratory))
     return 0
 
 

@@ -56,7 +56,19 @@ def test_load_applies_period_freeze_and_voids(tmp_path):
     assert set(cons) == {"E1", "E2"}
     assert cons["E1"].pnl == pytest.approx(10 * (1 - 0.70)) and cons["E1"].band == "50-70" and cons["E1"].ttc == "1-7d"
     assert cons["E2"].pnl == pytest.approx(5 * (0 - 0.80))
-    assert counts["bids"] == 4 and counts["voided_cons"] == 1 and counts["unsettled_cons"] == 1
+    assert counts["bids"] == 4 and counts["voided_cons"] == 1 and counts["settled_after_freeze_cons"] == 1
+    assert counts["no_settlement_row_cons"] == 0
+
+
+def test_load_separates_settled_after_freeze_from_no_settlement_row(tmp_path):
+    store = Store(tmp_path)
+    seed(store)  # D settled after the freeze
+    store.write_bids(date(2026, 10, 27), [b("N", "E6", "yes", "0.7000", day="2026-10-27")])
+    store.append_fills(date(2026, 10, 27), [filled("N", day="2026-10-27")])  # no settlement row for N
+    _, counts = readout.load(store, "p1", FREEZE)
+    assert counts["settled_after_freeze_cons"] == 1 and counts["settled_after_freeze_front"] == 1
+    assert counts["no_settlement_row_cons"] == 1 and counts["no_settlement_row_front"] == 1
+    assert "unsettled_cons" not in counts
 
 
 def test_scheduled_close_after_the_cutoff_is_excluded_even_if_settled_early(tmp_path):
@@ -109,13 +121,66 @@ def test_secondary_skips_small_cells():
     assert all(c["p"] is None for c in cells)
 
 
+AFTER_P1_FREEZE = datetime(2026, 12, 5, tzinfo=timezone.utc)
+
+
 def test_main_renders_markdown(tmp_path, capsys):
     store = Store(tmp_path)
     seed(store)
-    assert readout.main(["p1", "--data", str(tmp_path)]) == 0
+    assert readout.main(["p1", "--data", str(tmp_path)], now_utc=AFTER_P1_FREEZE) == 0
     out = capsys.readouterr().out
-    assert "# Readout: p1" in out and "## Verdict: **INCONCLUSIVE**" in out and "## Operations" in out
+    assert "# Readout: p1" in out and "## Verdict: **INCONCLUSIVE**\n" in out and "## Operations" in out
+    assert "EXPLORATORY" not in out
     assert "| fill rate, cons | 100.0% |" in out  # all 4 p1 bids filled under both rules
+
+
+def test_rendered_counts_include_zero_valued_keys(tmp_path, capsys):
+    store = Store(tmp_path)
+    seed(store)
+    readout.main(["p1", "--data", str(tmp_path)], now_utc=AFTER_P1_FREEZE)
+    out = capsys.readouterr().out
+    assert "| not_replayed | 0 |" in out
+    for rule in ("cons", "front"):
+        assert f"| scheduled_after_cutoff_{rule} | 0 |" in out
+        assert f"| no_settlement_row_{rule} | 0 |" in out
+        assert f"| settled_after_freeze_{rule} | 1 |" in out
+        assert f"| voided_{rule} | 1 |" in out
+        assert f"| filled_{rule} | 4 |" in out
+
+
+def test_freeze_override_of_a_registered_period_is_refused(tmp_path, capsys):
+    seed(Store(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        readout.main(["p1", "--data", str(tmp_path), "--freeze", "2026-12-20T00:00:00Z"],
+                     now_utc=AFTER_P1_FREEZE)
+    assert exc.value.code == 2
+    assert "--freeze may not override the registered freeze for p1; use --exploratory" in capsys.readouterr().err
+
+
+def test_registered_period_is_not_read_out_before_its_freeze(tmp_path, capsys):
+    seed(Store(tmp_path))
+    before = datetime(2026, 12, 4, 10, 59, tzinfo=timezone.utc)  # 05:59 ET on the freeze date
+    with pytest.raises(SystemExit) as exc:
+        readout.main(["p1", "--data", str(tmp_path)], now_utc=before)
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert f"p1 freezes at {config.FREEZES['p1'].isoformat()}; refusing to read out early (use --exploratory)" in err
+
+
+def test_exploratory_readout_is_labelled(tmp_path, capsys):
+    seed(Store(tmp_path))
+    before = datetime(2026, 11, 15, tzinfo=timezone.utc)
+    assert readout.main(["p1", "--data", str(tmp_path), "--exploratory"], now_utc=before) == 0
+    out = capsys.readouterr().out
+    assert "## Verdict: **INCONCLUSIVE** (EXPLORATORY — not the registered readout)" in out
+
+
+def test_exploratory_readout_may_override_the_freeze(tmp_path, capsys):
+    seed(Store(tmp_path))
+    assert readout.main(["p1", "--data", str(tmp_path), "--exploratory", "--freeze", "2026-12-20T00:00:00Z"],
+                        now_utc=datetime(2026, 11, 15, tzinfo=timezone.utc)) == 0
+    out = capsys.readouterr().out
+    assert "Freeze: 2026-12-20T00:00:00+00:00" in out and "(EXPLORATORY — not the registered readout)" in out
 
 
 def test_secondary_treats_nan_p_as_untested(monkeypatch):
