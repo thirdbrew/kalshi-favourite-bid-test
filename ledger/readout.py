@@ -49,8 +49,10 @@ def ttc_of(scan_ts: datetime, close_ts: datetime) -> str:
 
 
 def load(store, period: str, freeze: datetime) -> tuple[list[FillRecord], dict]:
-    """One record per (bid, rule) with a fill whose market settled before the freeze."""
+    """One record per (bid, rule) with a fill whose market was scheduled to close by
+    freeze - SETTLEMENT_ALLOWANCE (C6) and settled before the freeze."""
     settlements = store.read_settlements()
+    cutoff = freeze - config.SETTLEMENT_ALLOWANCE
     records, counts = [], defaultdict(int)
     for d in store.bid_dates():
         bids = [b for b in store.read_bids(d) if b["period"] == period]
@@ -69,6 +71,10 @@ def load(store, period: str, freeze: datetime) -> tuple[list[FillRecord], dict]:
                 if qty <= 0:
                     continue
                 counts[f"filled_{rule}"] += 1
+                if parse_ts(bid["close_ts"]) > cutoff:
+                    # C6: decided by the close scheduled at bid time, never by when it settled.
+                    counts[f"scheduled_after_cutoff_{rule}"] += 1
+                    continue
                 if s is not None and s["status"] == "voided":
                     counts[f"voided_{rule}"] += 1
                     continue
