@@ -98,3 +98,31 @@ def test_skipped_malformed_markets_reach_the_run_log(tmp_path):
     run = store.read_runs()[-1]
     assert run["errors"] == "1"
     assert run["scanned"] == "1"
+
+
+def test_bad_missed_file_does_not_stop_replay_or_settle(tmp_path):
+    now = utc(2026, 10, 26, 14, 1)
+    # Pre-write a malformed missed.csv
+    missed_path = tmp_path / "missed.csv"
+    missed_path.write_text("scan_date,reason\nnot-a-date,x\n")
+    client = FakeClient(routes(now))
+    assert run_daily.main(now, tmp_path, client) == 1
+    # Verify replay ran (historical/cutoff was requested)
+    assert "/historical/cutoff" in [c[0] for c in client.calls]
+    # Verify error was logged
+    run = Store(tmp_path).read_runs()[-1]
+    assert int(run["errors"]) >= 1
+
+
+def test_failed_scan_is_not_marked_missed_before_noon(tmp_path):
+    now = utc(2026, 10, 26, 14, 1)
+    client = FakeClient(routes(now, events_ok=False))
+    run_daily.main(now, tmp_path, client)
+    # Today should not be marked missed even though scan failed (still inside window)
+    assert date(2026, 10, 26) not in Store(tmp_path).missed_dates()
+
+
+def test_15_utc_scans_after_dst_ends(tmp_path):
+    now = utc(2026, 11, 2, 15, 1)  # 10:01 EST, a p1 date
+    assert run_daily.main(now, tmp_path, FakeClient(routes(now))) == 0
+    assert Store(tmp_path).has_bids(date(2026, 11, 2))
