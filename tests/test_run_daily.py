@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from ledger import run_daily
 from ledger.clock import iso
-from ledger.store import Store
+from ledger.store import Store, _read
 from tests.fakes import FakeClient, event, market
 
 
@@ -126,3 +126,11 @@ def test_15_utc_scans_after_dst_ends(tmp_path):
     now = utc(2026, 11, 2, 15, 1)  # 10:01 EST, a p1 date
     assert run_daily.main(now, tmp_path, FakeClient(routes(now))) == 0
     assert Store(tmp_path).has_bids(date(2026, 11, 2))
+
+
+def test_missed_day_reason_names_the_bid_file_not_the_start_time(tmp_path):
+    now = utc(2026, 10, 19, 16, 30)  # 12:30 ET on the first tracked date, no bid file
+    run_daily.main(now, tmp_path, FakeClient(routes(now)))
+    rows = _read(tmp_path / "missed.csv")
+    assert [r["reason"] for r in rows] == [
+        "no bid file by 12:00 ET (scan not run or failed; see runs.csv and the Actions log)"]
