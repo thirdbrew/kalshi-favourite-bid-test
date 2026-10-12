@@ -121,3 +121,9 @@ def test_non_json_200_every_time_raises_kalshi_error():
     with pytest.raises(KalshiError):
         c.get("/p")
     assert len(s.calls) == 3
+
+
+def test_paged_rejects_a_non_object_page_body():
+    c, _, _ = make([FakeResponse(200, ["not", "an", "object"])])
+    with pytest.raises(KalshiError, match="non-object page body: /list"):
+        c.paged("/list", {}, "items")

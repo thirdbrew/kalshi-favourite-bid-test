@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ledger.clock import parse_ts, to_et
-from ledger.kalshi import KalshiClient, KalshiError, NotFound
+from ledger.kalshi import KalshiClient, KalshiError, NotFound, is_transient
 from ledger.store import Store
 
 SETTLED_RESULTS = ("yes", "no", "scalar")
@@ -66,6 +66,8 @@ def run(client, store, now_utc: datetime, errors: list, full: bool = False, max_
             row = settlement_row(fetch_market(client, ticker))
         except (KalshiError, KeyError, ValueError, TypeError) as e:
             errors.append(f"settle {ticker}: {e!r}")
+            if not is_transient(e):
+                continue  # deterministic: skip, neither counted nor a reset
             consecutive_failures += 1
             if consecutive_failures >= max_consecutive_failures:
                 errors.append(f"settle: aborted after {consecutive_failures} consecutive failures; remaining markets retried next run")

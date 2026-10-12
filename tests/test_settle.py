@@ -90,3 +90,27 @@ def test_settle_aborts_after_consecutive_failures(tmp_path):
     assert len(client.calls) == 5
     # Last error should be the abort message
     assert errors[-1].startswith("settle: aborted after 5 consecutive failures")
+
+
+def test_deterministic_failures_do_not_spend_the_failure_budget(tmp_path):
+    store = Store(tmp_path)
+    seed(store, {f"T{i}": "1" for i in range(7)})  # sorted: T0..T6
+    routes = {f"/markets/T{i}": mkt(f"T{i}", value="abc") for i in range(4)}  # malformed settlement value
+    routes |= {"/markets/T4": NotFound("404"), "/historical/markets/T4": NotFound("404")}  # gone everywhere
+    routes |= {"/markets/T5": mkt("T5"), "/markets/T6": mkt("T6")}
+    errors = []
+    assert settle.run(FakeClient(routes), store, NOW, errors, full=True, max_consecutive_failures=5) == 2
+    assert set(store.read_settlements()) == {"T5", "T6"}
+    assert len(errors) == 5 and not any("aborted" in e for e in errors)
+
+
+def test_deterministic_failure_does_not_reset_the_failure_budget(tmp_path):
+    store = Store(tmp_path)
+    seed(store, {f"T{i}": "1" for i in range(7)})
+    routes = {f"/markets/T{i}": KalshiError("down") for i in range(7)}
+    routes["/markets/T4"] = mkt("T4", value="abc")  # deterministic, between transient failures
+    client = FakeClient(routes)
+    errors = []
+    assert settle.run(client, store, NOW, errors, full=True, max_consecutive_failures=5) == 0
+    assert [c[0] for c in client.calls] == [f"/markets/T{i}" for i in range(6)]  # T6 never reached
+    assert errors[-1].startswith("settle: aborted after 5 consecutive failures")
