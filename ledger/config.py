@@ -39,6 +39,9 @@ FREEZES = {
     "p1": datetime(2026, 12, 4, 6, 0, tzinfo=ET),
     "p2": datetime(2027, 2, 26, 6, 0, tzinfo=ET),
 }
+# C6: a fill counts only if its market's scheduled close (close_ts stored at bid time) is at or
+# before freeze − SETTLEMENT_ALLOWANCE
+SETTLEMENT_ALLOWANCE = timedelta(hours=48)
 
 # R7-R9 statistics
 MIN_EVENTS = 300

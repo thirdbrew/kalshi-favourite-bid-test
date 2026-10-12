@@ -25,6 +25,11 @@ def test_periods_and_freezes():
     assert config.FREEZES["p2"] == datetime(2027, 2, 26, 6, 0, tzinfo=config.ET)
 
 
+def test_settlement_allowance():
+    # C6: a fill counts only if its market's scheduled close is at or before freeze - 48 h.
+    assert config.SETTLEMENT_ALLOWANCE == timedelta(hours=48)
+
+
 def test_statistics():
     assert (config.MIN_EVENTS, config.MAX_HALF_WIDTH_CENTS, config.DROP_TOP_EVENTS) == (300, 3.0, 5)
     assert (config.N_BOOT, config.BOOT_SEED, config.BH_Q, config.MIN_CELL_EVENTS) == (2000, 20261026, 0.10, 10)
