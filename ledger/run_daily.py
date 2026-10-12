@@ -15,7 +15,7 @@ from ledger.fees import FeeSchedule
 from ledger.kalshi import KalshiClient
 from ledger.store import Store
 
-MISSED_REASON = "no scan started 09:55-12:00 ET"
+MISSED_REASON = "no bid file by 12:00 ET (scan not run or failed; see runs.csv and the Actions log)"
 
 
 def days_to_mark_missed(store, now_utc: datetime) -> list[date]:
