@@ -23,7 +23,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .
+      - run: pip install -e ".[dev]"
+      - name: Safety rail
+        run: python -m pytest -q tests/test_safety_rail.py
       - id: ledger
         continue-on-error: true
         timeout-minutes: 45

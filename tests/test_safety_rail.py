@@ -5,6 +5,7 @@ Scans ledger/, scripts/, repo root, .github/workflows/, and .github/actions/
 """
 import ast
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +129,14 @@ def test_ledger_kalshi_only_calls_session_get():
     source = kalshi_path.read_text(encoding="utf-8")
     hits = check_session_only_get(source)
     assert not hits, "\n".join(hits)
+
+
+def test_runtime_dependencies_are_only_requests():
+    """Global constraint: requests is the only runtime dependency, so nothing else can open a
+    connection or sign a request. A new runtime dependency needs a deliberate change here."""
+    with open(ROOT / "pyproject.toml", "rb") as f:
+        project = tomllib.load(f)["project"]
+    assert project["dependencies"] == ["requests>=2.31"]
 
 
 def test_rail_catches_pattern_violations(tmp_path):
