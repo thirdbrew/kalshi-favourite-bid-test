@@ -174,3 +174,52 @@ def test_append_repairs_fragment_without_prior_read(tmp_path):
         content = f.read()
     assert content.endswith(b"\n")
     assert b"FRAGMENT" not in content  # Incomplete line should be gone
+
+
+def fill(bid_id, qty="1"):
+    return {f: "" for f in FILL_FIELDS} | {"bid_id": bid_id, "qty_cons": qty}
+
+
+def test_append_refuses_a_header_mismatch_and_leaves_the_file_unchanged(tmp_path):
+    """A file written under another schema is never appended to: the rows would land under the
+    wrong columns. The check runs before anything is written."""
+    s = Store(tmp_path)
+    path = tmp_path / "fills" / f"{D.isoformat()}.csv"
+    path.parent.mkdir(parents=True)
+    old_header = ",".join(FILL_FIELDS[:-1])  # an older schema without replay_ts
+    original = (old_header + "\n" + "a,1,,,,,,,\n").encode()
+    path.write_bytes(original)
+    with pytest.raises(ValueError, match=r"header .* != expected \["):
+        s.append_fills(D, [fill("b")])
+    assert path.read_bytes() == original
+
+
+def test_header_mismatch_is_refused_before_a_fragment_is_repaired(tmp_path):
+    s = Store(tmp_path)
+    path = tmp_path / "settlements.csv"
+    # An older schema (no yes_value, settled_ts) and an unterminated last row.
+    original = b"market_ticker,status,result\nM1,settled,yes\nM2,se"
+    path.write_bytes(original)
+    with pytest.raises(ValueError, match="'market_ticker,status,result' != expected"):
+        s.append_settlements([{f: "" for f in SETTLE_FIELDS} | {"market_ticker": "M3"}])
+    assert path.read_bytes() == original  # not truncated
+
+
+def test_a_half_written_header_is_repaired_not_refused(tmp_path):
+    """A crash during the very first write can leave part of the header and no newline. That is a
+    fragment, like any half-written row: the append truncates it and writes the full header."""
+    s = Store(tmp_path)
+    path = tmp_path / "fills" / f"{D.isoformat()}.csv"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"bid_id,qty_co")
+    s.append_fills(D, [fill("a")])
+    assert path.read_text().splitlines()[0] == ",".join(FILL_FIELDS)
+    assert s.read_fills(D)["a"]["qty_cons"] == "1"
+
+
+def test_a_crlf_header_still_matches(tmp_path):
+    s = Store(tmp_path)
+    path = tmp_path / "missed.csv"
+    path.write_bytes(b"scan_date,reason\r\n2026-10-26,late\r\n")
+    s.append_missed(date(2026, 10, 27), "late")
+    assert s.missed_dates() == {date(2026, 10, 26), date(2026, 10, 27)}

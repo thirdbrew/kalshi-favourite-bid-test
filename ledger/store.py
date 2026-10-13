@@ -40,10 +40,18 @@ def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Repair incomplete last row by truncating in place
     if path.exists():
         with path.open("rb") as f:
             data = f.read()
+        # Refuse a file written under another schema before touching it: appended rows would land
+        # under the wrong columns. Only a complete first line is a header; a file with no newline
+        # at all is a half-written header, repaired below like any other fragment.
+        newline = data.find(b"\n")
+        if newline >= 0:
+            first_line = data[:newline].decode("utf-8").rstrip("\r")
+            if first_line != ",".join(fields):
+                raise ValueError(f"{path}: header {first_line!r} != expected {fields}")
+        # Repair incomplete last row by truncating in place
         if data and not data.endswith(b"\n"):
             last_newline = data.rfind(b"\n")
             os.truncate(path, last_newline + 1 if last_newline >= 0 else 0)
