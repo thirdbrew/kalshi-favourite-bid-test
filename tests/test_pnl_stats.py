@@ -116,3 +116,31 @@ def test_bootstrap_p_is_nan_when_resamples_are_nan():
 def test_bh_is_step_up():
     """Verify Benjamini-Hochberg step-up procedure with specific thresholds."""
     assert bh_reject([0.03, 0.06, 0.07, 0.08], q=0.10) == [True, True, True, True]
+
+
+GOLDEN_EVENTS = [EventTotal(f"e{i:02d}", (i % 7 - 3) * 0.1, 1 + i % 4) for i in range(40)]
+
+
+def test_bootstrap_stream_golden_values():
+    """Pins the RNG stream (random.Random(BOOT_SEED), one randrange(n) per draw over ticker-sorted
+    events) and the registered 2,000-resample interval. Values computed once with this code on
+    Python 3.12.7; a change here changes every readout's interval."""
+    first = bootstrap_means(GOLDEN_EVENTS, n_boot=50)[:3]
+    assert [round(m, 10) for m in first] == [-3.6263736264, -2.4489795918, -2.4137931034]
+    lo, hi = percentile_ci(bootstrap_means(GOLDEN_EVENTS))
+    assert (round(lo, 10), round(hi, 10)) == (-3.1313131313, 2.0183486239)
+
+
+def test_bootstrap_resamples_are_contract_weighted():
+    """Each resample mean is 100 * sum(pnl) / sum(qty) over the drawn events, not the mean of
+    per-event cents. Seed 4 draws both events, where the two definitions differ (10 vs 50)."""
+    events = [EventTotal("b", 0.0, 9), EventTotal("a", 1.0, 1)]  # 0 ¢ on 9 contracts, 100 ¢ on 1
+    rng = random.Random(4)
+    canonical = sorted(events, key=lambda e: e.event_ticker)
+    draws = [canonical[rng.randrange(len(canonical))] for _ in canonical]
+    assert {e.event_ticker for e in draws} == {"a", "b"}, "seed must draw both events"
+    weighted = 100 * sum(e.pnl for e in draws) / sum(e.qty for e in draws)
+    per_event = sum(100 * e.pnl / e.qty for e in draws) / len(draws)
+    got = bootstrap_means(events, n_boot=1, seed=4)[0]
+    assert got == pytest.approx(weighted) == pytest.approx(10.0)
+    assert got != pytest.approx(per_event)
