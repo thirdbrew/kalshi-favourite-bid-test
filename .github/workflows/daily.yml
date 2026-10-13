@@ -1,11 +1,11 @@
-# Fires at 14:00, 15:00 and 16:00 UTC: daylight saving ends 2026-11-01, so 10:00 ET is 14:00 UTC before and 15:00 UTC after.
+# Fires at 14:07, 15:07 and 16:07 UTC (off the hour: GitHub delays or drops top-of-hour schedules): daylight saving ends 2026-11-01, so 10:07 ET is 14:07 UTC before and 15:07 UTC after.
 # ledger.run_daily scans only inside 09:55-12:00 ET and only once per date, so the other runs replay, settle, and retry a failed scan.
 name: daily
 on:
   schedule:
-    - cron: "0 14 * * *"
-    - cron: "0 15 * * *"
-    - cron: "0 16 * * *"
+    - cron: "7 14 * * *"
+    - cron: "7 15 * * *"
+    - cron: "7 16 * * *"
   workflow_dispatch: {}
 permissions:
   contents: write
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,7 @@ jobs:
       - run: pip install -e .
       - id: ledger
         continue-on-error: true
+        timeout-minutes: 45
         run: python -m ledger.run_daily
       - name: Commit data
         if: always()

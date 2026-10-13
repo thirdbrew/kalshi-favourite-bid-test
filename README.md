@@ -12,7 +12,7 @@ settlement, after fees, on the fills a hand-placed order would actually get.
 
 ## How it runs
 
-`.github/workflows/daily.yml` runs `python -m ledger.run_daily` at 14:00, 15:00 and 16:00 UTC every day:
+`.github/workflows/daily.yml` runs `python -m ledger.run_daily` at 14:07, 15:07 and 16:07 UTC every day:
 
 1. **scan:** only between 09:55 and 12:00 ET, once per date. Writes `data/bids/<date>.csv`.
 2. **missed days:** any tracked date with no scan by 12:00 ET goes to `data/missed.csv`. It is never
