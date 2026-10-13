@@ -16,7 +16,7 @@ concurrency:
 jobs:
   readout:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 55
     env:
       PERIOD: ${{ inputs.period }}
     steps:
@@ -28,6 +28,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e .
       - run: python -m ledger.settle --all
+        timeout-minutes: 40
       - run: |
           mkdir -p reports
           python -m ledger.readout "$PERIOD" > "reports/readout-$PERIOD.md"
