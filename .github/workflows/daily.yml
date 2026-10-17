@@ -1,8 +1,11 @@
+# PRIMARY trigger: a local workflow_dispatch at 10:02 ET. The schedule entries are BACKUPS: GitHub schedules have run 3-4 h late on this account (measured 2026-10-15/16), so an early America/New_York entry (06:15, 06:45, 07:15, 07:45 ET) lets a late-running schedule still land inside the scan window.
 # Fires at 14:07, 15:07 and 16:07 UTC (off the hour: GitHub delays or drops top-of-hour schedules): daylight saving ends 2026-11-01, so 10:07 ET is 14:07 UTC before and 15:07 UTC after.
-# ledger.run_daily scans only inside 09:55-12:00 ET and only once per date, so the other runs replay, settle, and retry a failed scan.
+# ledger.run_daily scans only inside 09:55-12:00 ET and only once per date (both unchanged), so the other runs replay, settle, and retry a failed scan; extra triggers outside the window or after a scan are harmless.
 name: daily
 on:
   schedule:
+    - cron: "15,45 6,7 * * *"
+      timezone: America/New_York
     - cron: "7 14 * * *"
     - cron: "7 15 * * *"
     - cron: "7 16 * * *"

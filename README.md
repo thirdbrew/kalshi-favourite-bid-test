@@ -12,7 +12,12 @@ settlement, after fees, on the fills a hand-placed order would actually get.
 
 ## How it runs
 
-`.github/workflows/daily.yml` runs `python -m ledger.run_daily` at 14:07, 15:07 and 16:07 UTC every day:
+`.github/workflows/daily.yml` runs `python -m ledger.run_daily` every day. The primary trigger is a local
+`workflow_dispatch` at 10:02 ET. The cron entries (14:07, 15:07 and 16:07 UTC, plus an early
+`America/New_York` entry at 06:15, 06:45, 07:15 and 07:45 ET) are backups: GitHub's scheduled workflows
+have run 3-4 hours late on this account (measured 2026-10-15/16), so the early entry lets a late
+schedule still land inside the scan window. The 09:55-12:00 ET scan window and the once-per-date rule in
+`ledger.run_daily` are unchanged, so extra triggers are harmless:
 
 1. **scan:** only between 09:55 and 12:00 ET, once per date. Writes `data/bids/<date>.csv`.
 2. **missed days:** any tracked date with no scan by 12:00 ET goes to `data/missed.csv`. It is never
