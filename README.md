@@ -5,7 +5,7 @@ priced ≥50¢) in non-sports, non-political Kalshi markets earns more than zero
 settlement, after fees, on the fills a hand-placed order would actually get.
 
 - **The rules are the constants in `ledger/config.py`,** pinned by `tests/test_config.py`. That file
-  last changed on 2026-10-12 (commit `63afca5`), two weeks before the first counted scan on
+  last changed on 2026-10-12 (commit `a1721be`), two weeks before the first counted scan on
   2026-10-26. The plan was to copy the rules into a `PREREGISTRATION.md` before that date. That file
   was never committed, so the code comments that name it point at nothing, and the git history of
   `ledger/config.py` is the only record of when the rules were fixed.
