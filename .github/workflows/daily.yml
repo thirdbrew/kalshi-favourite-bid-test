@@ -2,13 +2,8 @@
 # Fires at 14:07, 15:07 and 16:07 UTC (off the hour: GitHub delays or drops top-of-hour schedules): daylight saving ends 2026-11-01, so 10:07 ET is 14:07 UTC before and 15:07 UTC after.
 # ledger.run_daily scans only inside 09:55-12:00 ET and only once per date (both unchanged), so the other runs replay, settle, and retry a failed scan; extra triggers outside the window or after a scan are harmless.
 name: daily
+# PUBLIC COPY: the schedule entries described above are removed here, so this never starts by itself.
 on:
-  schedule:
-    - cron: "15,45 6,7 * * *"
-      timezone: America/New_York
-    - cron: "7 14 * * *"
-    - cron: "7 15 * * *"
-    - cron: "7 16 * * *"
   workflow_dispatch: {}
 permissions:
   contents: write
