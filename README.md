@@ -5,16 +5,30 @@ priced ≥50¢) in non-sports, non-political Kalshi markets earns more than zero
 settlement, after fees, on the fills a hand-placed order would actually get.
 
 - **The rules are the constants in `ledger/config.py`,** pinned by `tests/test_config.py`. That file
-  last changed on 2026-10-12 (commit `2305ab3`), two weeks before the first counted scan on
+  last changed on 2026-10-12 (commit `63afca5`), two weeks before the first counted scan on
   2026-10-26. The plan was to copy the rules into a `PREREGISTRATION.md` before that date. That file
   was never committed, so the code comments that name it point at nothing, and the git history of
   `ledger/config.py` is the only record of when the rules were fixed.
 - **Status on 2026-12-13:** period `p1` logged 35 of its 38 scan days (2026-10-26 to 2026-12-02;
-  the three missed days are in `data/missed.csv`). The daily scan has been paused since 2026-12-07.
+  missed: 10-26, 11-29 and 12-02). The daily scan has been paused since 2026-12-07.
   Readout 1 has not been run, so this repo holds no result yet.
 - **Read-only.** This code only GETs Kalshi's public market data. It never logs in and has no way to
   place, change or cancel an order. `tests/test_safety_rail.py` fails the build if that changes.
 - **Stated prior:** FAIL or INCONCLUSIVE.
+
+## This public copy holds code only
+
+The working repository is private, because it also holds the daily bid, fill and settlement files and
+Kalshi's terms do not let me pass its market data on. This copy has the same commits with the `data/`
+folder taken out of every one of them, so commit hashes differ from the private repository and the 255
+bot commits that only added data are gone. Dates and messages are unchanged. `data/` is in
+`.gitignore` here and the `daily`, `readout` and `smoke` workflows are switched off, so nothing in this
+copy collects or publishes data. To get data, run the collector yourself.
+
+`tests/fixtures/reference_trades.json` is the one exception: the public trade record of a single
+market (96 trades), kept because the replay tests are checked against it.
+
+Not affiliated with or endorsed by Kalshi.
 
 ## How it runs
 

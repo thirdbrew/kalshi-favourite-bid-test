@@ -3,3 +3,6 @@ __pycache__/
 *.egg-info/
 *.tmp
 .pytest_cache/
+# public copy: collected market data is never committed here
+data/
+reports/
