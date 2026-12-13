@@ -22,8 +22,10 @@ The working repository is private, because it also holds the daily bid, fill and
 Kalshi's terms do not let me pass its market data on. This copy has the same commits with the `data/`
 folder taken out of every one of them, so commit hashes differ from the private repository and the 255
 bot commits that only added data are gone. Dates and messages are unchanged. `data/` is in
-`.gitignore` here and the `daily`, `readout` and `smoke` workflows are switched off, so nothing in this
-copy collects or publishes data. To get data, run the collector yourself.
+`.gitignore` here, the cron entries are removed from `daily.yml`, and the `daily`, `readout` and `smoke`
+workflows are disabled in this repository's settings, so nothing in this copy collects or publishes
+data. The sections below describe the private working repository. To get data, run the collector
+yourself.
 
 `tests/fixtures/reference_trades.json` is the one exception: the public trade record of a single
 market (96 trades), kept because the replay tests are checked against it.
