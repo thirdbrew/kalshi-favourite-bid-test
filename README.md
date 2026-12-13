@@ -1,11 +1,17 @@
 # kalshi-favourite-ledger
 
-A pre-registered **paper** test. It asks whether a once-a-day resting bid on the favourite (the side
+A forward **paper** test whose rules were fixed before the first counted scan. It asks whether a once-a-day resting bid on the favourite (the side
 priced ≥50¢) in non-sports, non-political Kalshi markets earns more than zero per contract at
 settlement, after fees, on the fills a hand-placed order would actually get.
 
-- **The rules are in [`PREREGISTRATION.md`](PREREGISTRATION.md).** `ledger/config.py` holds the same
-  numbers, and `tests/test_config.py` asserts they match.
+- **The rules are the constants in `ledger/config.py`,** pinned by `tests/test_config.py`. That file
+  last changed on 2026-10-12 (commit `2305ab3`), two weeks before the first counted scan on
+  2026-10-26. The plan was to copy the rules into a `PREREGISTRATION.md` before that date. That file
+  was never committed, so the code comments that name it point at nothing, and the git history of
+  `ledger/config.py` is the only record of when the rules were fixed.
+- **Status on 2026-12-13:** period `p1` logged 35 of its 38 scan days (2026-10-26 to 2026-12-02;
+  the three missed days are in `data/missed.csv`). The daily scan has been paused since 2026-12-07.
+  Readout 1 has not been run, so this repo holds no result yet.
 - **Read-only.** This code only GETs Kalshi's public market data. It never logs in and has no way to
   place, change or cancel an order. `tests/test_safety_rail.py` fails the build if that changes.
 - **Stated prior:** FAIL or INCONCLUSIVE.
@@ -51,7 +57,8 @@ python3 -m venv .venv
 ## Readouts
 
 Actions → `readout` → Run workflow → choose `p1` (on 2026-12-04) or `p2` (by 2027-03-01). It runs
-`ledger.settle --all`, then `ledger.readout`, and commits `reports/readout-<period>.md`.
+`ledger.settle --all`, then `ledger.readout`, and commits `reports/readout-<period>.md`. No readout
+has been committed yet.
 
 To see the trial week, run this locally. It only reads data, so nothing needs committing:
 
